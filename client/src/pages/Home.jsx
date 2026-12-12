@@ -2,195 +2,309 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import { useAuth } from '../context/AuthContext';
-import { Search, User, BookOpen, GraduationCap, Sparkles, Layers } from 'lucide-react';
-
-const CATEGORIES = ['Tất cả', 'Lập trình Web', 'Cơ sở dữ liệu', 'Trí tuệ nhân tạo', 'Kỹ thuật phần mềm'];
+import { getCourseCoverStyle } from '../utils/courseStyle';
+import { Search, BookOpen, Users, FileText, ArrowRight, Check } from 'lucide-react';
 
 export default function Home() {
   const [courses, setCourses] = useState([]);
+  const [categories, setCategories] = useState([]);
   const [keyword, setKeyword] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('Tất cả');
+  const [selectedCategory, setSelectedCategory] = useState('All');
   const [enrolledIds, setEnrolledIds] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [enrollingId, setEnrollingId] = useState(null);
+  const [notice, setNotice] = useState(null);
+
   const { user } = useAuth();
   const navigate = useNavigate();
 
   const fetchCourses = async (searchKey = keyword, cat = selectedCategory) => {
-    const categoryParam = cat === 'Tất cả' ? 'All' : cat;
-    const { data } = await axiosClient.get(
-      `/courses?keyword=${searchKey}&category=${categoryParam}`
-    );
-    setCourses(data);
+    setLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (searchKey.trim()) params.append('keyword', searchKey.trim());
+      if (cat && cat !== 'All') params.append('category', cat);
+      const { data } = await axiosClient.get(`/courses?${params.toString()}`);
+      setCourses(data);
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
-    fetchCourses();
+    axiosClient.get('/categories').then(({ data }) => setCategories(data)).catch(() => {});
+    fetchCourses('', 'All');
+  }, []);
+
+  useEffect(() => {
     if (user?.role === 'student') {
-      axiosClient.get('/enrollments/my-enrollments').then(({ data }) => {
-        setEnrolledIds(data.map((e) => e.course?._id));
-      });
+      axiosClient
+        .get('/enrollments/my-enrollments')
+        .then(({ data }) => setEnrolledIds(data.map((e) => e.course?._id)))
+        .catch(() => {});
+    } else {
+      setEnrolledIds([]);
     }
   }, [user]);
 
-  const handleCategoryChange = (cat) => {
-    setSelectedCategory(cat);
-    fetchCourses(keyword, cat);
+  const handleCategoryChange = (catName) => {
+    setSelectedCategory(catName);
+    fetchCourses(keyword, catName);
+  };
+
+  const handleSearchSubmit = (e) => {
+    e.preventDefault();
+    fetchCourses(keyword, selectedCategory);
   };
 
   const handleEnroll = async (courseId) => {
     if (!user) return navigate('/login');
+    setEnrollingId(courseId);
+    setNotice(null);
     try {
       await axiosClient.post(`/enrollments/${courseId}`);
-      alert('Ghi danh khóa học thành công!');
-      setEnrolledIds([...enrolledIds, courseId]);
+      setEnrolledIds((prev) => [...prev, courseId]);
+      setCourses((prev) =>
+        prev.map((c) =>
+          c._id === courseId ? { ...c, studentCount: (c.studentCount || 0) + 1 } : c
+        )
+      );
+      setNotice({ type: 'success', text: 'Ghi danh khóa học thành công.' });
     } catch (err) {
-      alert(err.response?.data?.message || 'Lỗi ghi danh');
+      setNotice({
+        type: 'error',
+        text: err.response?.data?.message || 'Không thể ghi danh khóa học.',
+      });
+    } finally {
+      setEnrollingId(null);
     }
   };
 
   return (
     <div>
-      {/* HERO BANNER */}
-      <div className="bg-gradient-to-r from-indigo-700 via-indigo-600 to-purple-700 text-white py-14 px-4">
-        <div className="max-w-7xl mx-auto text-center space-y-5">
-          <div className="inline-flex items-center gap-2 bg-white/15 backdrop-blur-sm px-4 py-1.5 rounded-full text-sm font-medium">
-            <Sparkles className="w-4 h-4 text-amber-300" />
-            <span>Nền tảng Học tập Trực tuyến Thế hệ mới</span>
-          </div>
-          <h1 className="text-3xl md:text-5xl font-extrabold tracking-tight">
-            Khám phá tri thức, bứt phá kỹ năng
-          </h1>
-          <p className="text-indigo-100 max-w-2xl mx-auto text-base md:text-lg">
-            Tham gia các lớp học trực tuyến chất lượng cao, truy cập tài liệu học tập mọi lúc và theo dõi tiến độ theo thời gian thực.
-          </p>
+      {/* Catalog Header */}
+      <section className="bg-white border-b border-slate-200">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 md:py-10">
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+            <div className="max-w-2xl">
+              <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+                Danh mục khóa học
+              </h1>
+              <p className="text-slate-600 text-sm sm:text-base mt-2">
+                Tìm kiếm lớp học đang mở, xem nội dung bài giảng, tải tài liệu và nộp bài tập trực tuyến.
+              </p>
+            </div>
 
-          {/* Thanh tìm kiếm nổi bật */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              fetchCourses();
-            }}
-            className="max-w-xl mx-auto flex shadow-xl rounded-xl overflow-hidden bg-white p-1.5"
-          >
-            <input
-              type="text"
-              value={keyword}
-              onChange={(e) => setKeyword(e.target.value)}
-              placeholder="Nhập tên khóa học bạn muốn tìm..."
-              className="w-full px-4 py-2.5 text-slate-800 outline-none text-sm"
-            />
-            <button
-              type="submit"
-              className="bg-indigo-600 hover:bg-indigo-700 text-white px-6 py-2.5 rounded-lg font-medium flex items-center gap-2 transition cursor-pointer shrink-0"
+            <form
+              onSubmit={handleSearchSubmit}
+              className="w-full lg:w-[440px] flex items-center gap-2"
             >
-              <Search className="w-4 h-4" />
-              <span>Tìm kiếm</span>
-            </button>
-          </form>
-        </div>
-      </div>
-
-      {/* NỘI DUNG DANH SÁCH KHÓA HỌC */}
-      <div className="max-w-7xl mx-auto px-4 py-10">
-        {/* Thanh lọc danh mục */}
-        <div className="flex flex-wrap items-center justify-between gap-4 mb-8">
-          <div className="flex flex-wrap gap-2">
-            {CATEGORIES.map((cat) => (
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={keyword}
+                  onChange={(e) => setKeyword(e.target.value)}
+                  placeholder="Tìm theo tên khóa học..."
+                  className="w-full pl-10 pr-3.5 py-2.5 border border-slate-300 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0056d2]/20 focus:border-[#0056d2]"
+                />
+              </div>
               <button
-                key={cat}
-                onClick={() => handleCategoryChange(cat)}
-                className={`px-4 py-2 rounded-full text-sm font-medium transition cursor-pointer ${
-                  selectedCategory === cat
-                    ? 'bg-indigo-600 text-white shadow-sm'
-                    : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+                type="submit"
+                className="px-4 py-2.5 bg-[#0056d2] hover:bg-[#00419e] text-white text-sm font-medium rounded-lg transition cursor-pointer shrink-0"
+              >
+                Tìm kiếm
+              </button>
+            </form>
+          </div>
+
+          {/* Category Filter Tabs */}
+          <div className="mt-6 pt-5 border-t border-slate-100 flex items-center gap-2 overflow-x-auto pb-1">
+            <button
+              onClick={() => handleCategoryChange('All')}
+              className={`px-3.5 py-1.5 rounded-md text-sm font-medium whitespace-nowrap transition cursor-pointer ${
+                selectedCategory === 'All'
+                  ? 'bg-[#0056d2] text-white'
+                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+            >
+              Tất cả
+            </button>
+            {categories.map((cat) => (
+              <button
+                key={cat._id}
+                onClick={() => handleCategoryChange(cat.name)}
+                className={`px-3.5 py-1.5 rounded-md text-sm font-medium whitespace-nowrap transition cursor-pointer ${
+                  selectedCategory === cat.name
+                    ? 'bg-[#0056d2] text-white'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                 }`}
               >
-                {cat}
+                {cat.name}
               </button>
             ))}
           </div>
-          <span className="text-sm text-slate-500">
-            Hiển thị <strong>{courses.length}</strong> khóa học
-          </span>
+        </div>
+      </section>
+
+      {/* Course Grid Section */}
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
+        {notice && (
+          <div
+            className={`mb-6 px-4 py-3 rounded-lg text-sm border flex items-center justify-between ${
+              notice.type === 'success'
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-rose-50 border-rose-200 text-rose-700'
+            }`}
+          >
+            <span>{notice.text}</span>
+            <button
+              onClick={() => setNotice(null)}
+              className="text-xs font-medium underline cursor-pointer"
+            >
+              Đóng
+            </button>
+          </div>
+        )}
+
+        <div className="flex items-center justify-between mb-5">
+          <p className="text-sm text-slate-600">
+            {selectedCategory === 'All' ? 'Tất cả danh mục' : selectedCategory} ·{' '}
+            <strong className="text-slate-900">{courses.length}</strong> khóa học
+          </p>
+          {(keyword || selectedCategory !== 'All') && (
+            <button
+              onClick={() => {
+                setKeyword('');
+                setSelectedCategory('All');
+                fetchCourses('', 'All');
+              }}
+              className="text-xs font-medium text-[#0056d2] hover:underline cursor-pointer"
+            >
+              Xóa bộ lọc
+            </button>
+          )}
         </div>
 
-        {/* Trạng thái chưa có khóa học */}
-        {courses.length === 0 ? (
-          <div className="bg-white border border-dashed border-slate-300 rounded-2xl p-12 text-center max-w-lg mx-auto">
-            <GraduationCap className="w-14 h-14 text-indigo-400 mx-auto mb-3" />
-            <h3 className="text-lg font-bold text-slate-800">Chưa có khóa học nào</h3>
-            <p className="text-slate-500 text-sm mt-1">
-              Hãy đăng nhập bằng tài khoản <strong>Giảng viên (Teacher)</strong> để tạo khóa học đầu tiên cho hệ thống!
+        {loading ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {[1, 2, 3].map((n) => (
+              <div
+                key={n}
+                className="bg-white rounded-xl border border-slate-200 overflow-hidden animate-pulse"
+              >
+                <div className="h-32 bg-slate-200" />
+                <div className="p-5 space-y-3">
+                  <div className="h-5 bg-slate-200 rounded w-3/4" />
+                  <div className="h-4 bg-slate-100 rounded w-full" />
+                  <div className="h-4 bg-slate-100 rounded w-2/3" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : courses.length === 0 ? (
+          <div className="bg-white border border-slate-200 rounded-xl p-12 text-center max-w-lg mx-auto">
+            <BookOpen className="w-10 h-10 text-slate-400 mx-auto mb-3" />
+            <h2 className="text-base font-semibold text-slate-900">Không tìm thấy khóa học</h2>
+            <p className="text-sm text-slate-500 mt-1">
+              Chưa có lớp học nào khớp với tiêu chí tìm kiếm hiện tại.
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-7">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {courses.map((course) => {
               const isEnrolled = enrolledIds.includes(course._id);
               const isOwner = user?._id === course.teacher?._id;
+              const canEnter = isEnrolled || isOwner || user?.role === 'admin';
+              const cover = getCourseCoverStyle(course.category);
 
               return (
-                <div
+                <article
                   key={course._id}
-                  className="bg-white rounded-2xl shadow-sm border border-slate-200/80 overflow-hidden flex flex-col justify-between hover:shadow-lg hover:-translate-y-1 transition-all duration-200"
+                  className="bg-white rounded-xl border border-slate-200 overflow-hidden flex flex-col justify-between hover:border-slate-300 hover:shadow-md transition"
                 >
                   <div>
-                    {/* Ảnh bìa Gradient của thẻ khóa học */}
-                    <div className="h-32 bg-gradient-to-br from-indigo-500 via-blue-600 to-cyan-500 p-5 flex flex-col justify-between text-white">
-                      <span className="self-start bg-black/25 backdrop-blur-xs text-xs font-semibold px-3 py-1 rounded-full">
+                    {/* Course Cover */}
+                    <div
+                      className={`${cover.bg} relative h-32 p-5 flex flex-col justify-between overflow-hidden`}
+                    >
+                      <div
+                        className={`w-36 h-36 rounded-full ${cover.accent} absolute -right-10 -top-10`}
+                      />
+                      <span
+                        className={`relative self-start text-xs font-medium px-2.5 py-1 rounded ${cover.badge}`}
+                      >
                         {course.category}
                       </span>
-                      <div className="flex items-center gap-1.5 text-xs text-indigo-100">
-                        <Layers className="w-3.5 h-3.5" />
-                        <span>{course.materials?.length || 0} bài học & tài liệu</span>
+                      <div className="relative flex items-center gap-4 text-xs text-slate-200">
+                        <span className="inline-flex items-center gap-1">
+                          <FileText className="w-3.5 h-3.5" />
+                          {course.materials?.length || 0} tài liệu
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <Users className="w-3.5 h-3.5" />
+                          {course.studentCount || 0} sinh viên
+                        </span>
                       </div>
                     </div>
 
-                    <div className="p-6">
-                      <h3 className="text-xl font-bold text-slate-800 mb-2 line-clamp-1">
+                    {/* Course Body */}
+                    <div className="p-5">
+                      <h2 className="text-base font-semibold text-slate-900 line-clamp-2 leading-snug">
                         {course.title}
-                      </h3>
-                      <p className="text-slate-600 text-sm line-clamp-3 leading-relaxed">
+                      </h2>
+                      <p className="text-sm text-slate-600 mt-2 line-clamp-2 leading-relaxed">
                         {course.description}
                       </p>
                     </div>
                   </div>
 
-                  <div className="px-6 pb-6">
-                    <div className="flex items-center gap-2.5 text-sm text-slate-600 mb-4 pt-4 border-t border-slate-100">
-                      <div className="w-8 h-8 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold text-xs">
+                  {/* Course Footer */}
+                  <div className="px-5 pb-5">
+                    <div className="flex items-center gap-2.5 py-3 border-t border-slate-100 mb-3">
+                      <div className="w-7 h-7 rounded-full bg-slate-100 border border-slate-200 text-slate-700 flex items-center justify-center font-semibold text-xs shrink-0">
                         {course.teacher?.fullName?.charAt(0).toUpperCase() || 'G'}
                       </div>
-                      <div>
-                        <p className="text-xs text-slate-400">Giảng viên</p>
-                        <p className="font-medium text-slate-700 leading-tight">
-                          {course.teacher?.fullName}
+                      <div className="min-w-0">
+                        <p className="text-xs text-slate-500">Giảng viên</p>
+                        <p className="text-sm font-medium text-slate-800 truncate">
+                          {course.teacher?.fullName || 'Chưa cập nhật'}
                         </p>
                       </div>
                     </div>
 
-                    {isEnrolled || isOwner || user?.role === 'admin' ? (
+                    {canEnter ? (
                       <button
                         onClick={() => navigate(`/courses/${course._id}`)}
-                        className="w-full flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 rounded-xl font-semibold text-sm transition cursor-pointer shadow-xs"
+                        className="w-full inline-flex items-center justify-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white py-2.5 px-4 rounded-lg text-sm font-medium transition cursor-pointer"
                       >
-                        <BookOpen className="w-4 h-4" />
-                        <span>Vào lớp học</span>
+                        {isEnrolled && <Check className="w-4 h-4 text-emerald-400" />}
+                        <span>{isOwner ? 'Quản lý lớp học' : 'Vào lớp học'}</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </button>
+                    ) : user?.role === 'teacher' ? (
+                      <button
+                        onClick={() => navigate(`/courses/${course._id}`)}
+                        className="w-full inline-flex items-center justify-center gap-1.5 border border-slate-300 hover:bg-slate-50 text-slate-700 py-2.5 px-4 rounded-lg text-sm font-medium transition cursor-pointer"
+                      >
+                        <span>Xem thông tin khóa học</span>
                       </button>
                     ) : (
                       <button
+                        disabled={enrollingId === course._id}
                         onClick={() => handleEnroll(course._id)}
-                        className="w-full bg-indigo-600 hover:bg-indigo-700 text-white py-2.5 rounded-xl font-semibold text-sm transition cursor-pointer shadow-xs"
+                        className="w-full bg-[#0056d2] hover:bg-[#00419e] disabled:opacity-60 text-white py-2.5 px-4 rounded-lg text-sm font-medium transition cursor-pointer"
                       >
-                        Ghi danh ngay (Enroll)
+                        {enrollingId === course._id ? 'Đang ghi danh...' : 'Ghi danh khóa học'}
                       </button>
                     )}
                   </div>
-                </div>
+                </article>
               );
             })}
           </div>
         )}
-      </div>
+      </section>
     </div>
   );
 }
