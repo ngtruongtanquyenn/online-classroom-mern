@@ -1,6 +1,7 @@
 import express from 'express';
 import {
   createAssignment,
+  deleteAssignment,
   getAssignmentsByCourse,
   submitAssignment,
   gradeSubmission,
@@ -11,6 +12,7 @@ import { upload } from '../middlewares/uploadMiddleware.js';
 const router = express.Router();
 
 router.post('/', protect, authorize('teacher'), createAssignment);
+router.delete('/:id', protect, authorize('teacher', 'admin'), deleteAssignment);
 router.get('/course/:courseId', protect, getAssignmentsByCourse);
 router.post(
   '/:id/submit',

@@ -1,7 +1,8 @@
 import Course from '../models/Course.js';
 import Enrollment from '../models/Enrollment.js';
+import Assignment from '../models/Assignment.js';
 
-// @desc    Lấy danh sách tất cả khóa học đang mở
+// @desc    Lấy danh sách tất cả khóa học đang mở (kèm số lượng sinh viên ghi danh)
 // @route   GET /api/courses
 export const getAllCourses = async (req, res, next) => {
   try {
@@ -15,12 +16,22 @@ export const getAllCourses = async (req, res, next) => {
       query.category = category;
     }
 
-    const courses = await Course.find(query)
-      .populate('teacher', 'fullName email')
-      .select('-materials.content')
-      .sort('-createdAt');
+    const [courses, enrollCounts] = await Promise.all([
+      Course.find(query)
+        .populate('teacher', 'fullName email')
+        .select('-materials.content')
+        .sort('-createdAt')
+        .lean(),
+      Enrollment.aggregate([{ $group: { _id: '$course', count: { $sum: 1 } } }]),
+    ]);
 
-    res.json(courses);
+    const countMap = new Map(enrollCounts.map((e) => [e._id.toString(), e.count]));
+    const result = courses.map((course) => ({
+      ...course,
+      studentCount: countMap.get(course._id.toString()) || 0,
+    }));
+
+    res.json(result);
   } catch (error) {
     next(error);
   }
@@ -30,8 +41,21 @@ export const getAllCourses = async (req, res, next) => {
 // @route   GET /api/courses/my-courses
 export const getTeacherCourses = async (req, res, next) => {
   try {
-    const courses = await Course.find({ teacher: req.user._id }).sort('-createdAt');
-    res.json(courses);
+    const courses = await Course.find({ teacher: req.user._id }).sort('-createdAt').lean();
+    const courseIds = courses.map((c) => c._id);
+
+    const enrollCounts = await Enrollment.aggregate([
+      { $match: { course: { $in: courseIds } } },
+      { $group: { _id: '$course', count: { $sum: 1 } } },
+    ]);
+    const countMap = new Map(enrollCounts.map((e) => [e._id.toString(), e.count]));
+
+    const result = courses.map((course) => ({
+      ...course,
+      studentCount: countMap.get(course._id.toString()) || 0,
+    }));
+
+    res.json(result);
   } catch (error) {
     next(error);
   }
@@ -49,6 +73,13 @@ export const getCourseById = async (req, res, next) => {
       res.status(404);
       throw new Error('Không tìm thấy khóa học');
     }
+
+    const isOwner = course.teacher?._id.toString() === req.user._id.toString();
+    if (!course.isPublished && !isOwner && req.user.role !== 'admin') {
+      res.status(403);
+      throw new Error('Khóa học hiện đang tạm ẩn');
+    }
+
     res.json(course);
   } catch (error) {
     next(error);
@@ -59,11 +90,12 @@ export const getCourseById = async (req, res, next) => {
 // @route   POST /api/courses
 export const createCourse = async (req, res, next) => {
   try {
-    const { title, description, category } = req.body;
+    const { title, description, category, isPublished } = req.body;
     const course = await Course.create({
       title,
       description,
       category,
+      isPublished: typeof isPublished === 'boolean' ? isPublished : true,
       teacher: req.user._id,
     });
     res.status(201).json(course);
@@ -72,7 +104,7 @@ export const createCourse = async (req, res, next) => {
   }
 };
 
-// @desc    Cập nhật khóa học (Teacher sở hữu)
+// @desc    Cập nhật khóa học (Teacher sở hữu hoặc Admin)
 // @route   PUT /api/courses/:id
 export const updateCourse = async (req, res, next) => {
   try {
@@ -82,15 +114,18 @@ export const updateCourse = async (req, res, next) => {
       throw new Error('Không tìm thấy khóa học');
     }
 
-    if (course.teacher.toString() !== req.user._id.toString()) {
+    if (
+      course.teacher.toString() !== req.user._id.toString() &&
+      req.user.role !== 'admin'
+    ) {
       res.status(403);
       throw new Error('Bạn không có quyền chỉnh sửa khóa học này');
     }
 
     const { title, description, category, isPublished } = req.body;
-    course.title = title || course.title;
-    course.description = description || course.description;
-    course.category = category || course.category;
+    if (title !== undefined) course.title = title;
+    if (description !== undefined) course.description = description;
+    if (category !== undefined) course.category = category;
     if (typeof isPublished === 'boolean') course.isPublished = isPublished;
 
     const updated = await course.save();
@@ -119,7 +154,11 @@ export const deleteCourse = async (req, res, next) => {
     }
 
     await course.deleteOne();
-    await Enrollment.deleteMany({ course: req.params.id });
+    await Promise.all([
+      Enrollment.deleteMany({ course: req.params.id }),
+      Assignment.deleteMany({ course: req.params.id }),
+    ]);
+
     res.json({ message: 'Đã xóa khóa học thành công' });
   } catch (error) {
     next(error);
@@ -143,6 +182,11 @@ export const addMaterial = async (req, res, next) => {
 
     const { title, type, videoUrl, content } = req.body;
     const fileUrl = req.file ? `/uploads/${req.file.filename}` : undefined;
+
+    if (type === 'pdf' && !fileUrl) {
+      res.status(400);
+      throw new Error('Vui lòng chọn tệp tài liệu để tải lên');
+    }
 
     course.materials.push({
       title,
@@ -178,6 +222,23 @@ export const deleteMaterial = async (req, res, next) => {
       (m) => m._id.toString() !== req.params.materialId
     );
     await course.save();
+
+    // Cập nhật lại tiến độ cho các sinh viên đã đánh dấu tài liệu vừa xóa
+    const enrollments = await Enrollment.find({ course: req.params.id });
+    const totalMaterials = course.materials.length;
+    await Promise.all(
+      enrollments.map(async (en) => {
+        en.completedMaterials = en.completedMaterials.filter(
+          (mid) => mid.toString() !== req.params.materialId
+        );
+        en.progress =
+          totalMaterials > 0
+            ? Math.min(100, Math.round((en.completedMaterials.length / totalMaterials) * 100))
+            : 0;
+        await en.save();
+      })
+    );
+
     res.json({ message: 'Đã xóa tài liệu' });
   } catch (error) {
     next(error);

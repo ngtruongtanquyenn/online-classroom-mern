@@ -8,9 +8,9 @@ export const enrollCourse = async (req, res, next) => {
     const { courseId } = req.params;
 
     const course = await Course.findById(courseId);
-    if (!course) {
+    if (!course || !course.isPublished) {
       res.status(404);
-      throw new Error('Khóa học không tồn tại');
+      throw new Error('Khóa học không tồn tại hoặc đang đóng');
     }
 
     const existing = await Enrollment.findOne({
@@ -44,13 +44,27 @@ export const getMyEnrollments = async (req, res, next) => {
       })
       .sort('-createdAt');
 
-    res.json(enrollments);
+    res.json(enrollments.filter((e) => e.course));
   } catch (error) {
     next(error);
   }
 };
 
-// @desc    Đánh dấu hoàn thành 1 tài liệu để cập nhật % tiến trình
+// @desc    Lấy thông tin ghi danh & tiến trình của sinh viên trong 1 khóa học
+// @route   GET /api/enrollments/course/:courseId/me
+export const getMyEnrollmentForCourse = async (req, res, next) => {
+  try {
+    const enrollment = await Enrollment.findOne({
+      student: req.user._id,
+      course: req.params.courseId,
+    });
+    res.json(enrollment);
+  } catch (error) {
+    next(error);
+  }
+};
+
+// @desc    Đánh dấu hoàn thành (hoặc bỏ đánh dấu) 1 tài liệu để cập nhật % tiến trình
 // @route   PUT /api/enrollments/:courseId/complete-material/:materialId
 export const markMaterialComplete = async (req, res, next) => {
   try {
@@ -66,15 +80,27 @@ export const markMaterialComplete = async (req, res, next) => {
     }
 
     const course = await Course.findById(courseId);
-    const totalMaterials = course.materials.length;
+    if (!course) {
+      res.status(404);
+      throw new Error('Không tìm thấy khóa học');
+    }
 
-    if (!enrollment.completedMaterials.includes(materialId)) {
+    const totalMaterials = course.materials.length;
+    const alreadyDone = enrollment.completedMaterials.some(
+      (id) => id.toString() === materialId
+    );
+
+    if (alreadyDone) {
+      enrollment.completedMaterials = enrollment.completedMaterials.filter(
+        (id) => id.toString() !== materialId
+      );
+    } else {
       enrollment.completedMaterials.push(materialId);
     }
 
     enrollment.progress =
       totalMaterials > 0
-        ? Math.round((enrollment.completedMaterials.length / totalMaterials) * 100)
+        ? Math.min(100, Math.round((enrollment.completedMaterials.length / totalMaterials) * 100))
         : 100;
 
     await enrollment.save();

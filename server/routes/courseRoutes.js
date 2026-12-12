@@ -19,7 +19,7 @@ router.get('/my-courses', protect, authorize('teacher'), getTeacherCourses);
 router.get('/:id', protect, getCourseById);
 
 router.post('/', protect, authorize('teacher'), createCourse);
-router.put('/:id', protect, authorize('teacher'), updateCourse);
+router.put('/:id', protect, authorize('teacher', 'admin'), updateCourse);
 router.delete('/:id', protect, authorize('teacher', 'admin'), deleteCourse);
 
 router.post(
